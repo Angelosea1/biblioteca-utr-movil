@@ -1,137 +1,230 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  View, 
-  Text, 
-  FlatList, 
-  TouchableOpacity, 
-  ActivityIndicator, 
-  StyleSheet 
-} from 'react-native';
+import React, { useState, useEffect, useCallback } from 'react';
+import { View, Text, TextInput, FlatList, TouchableOpacity, Modal, ActivityIndicator, Alert, StyleSheet, ScrollView } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { Ionicons } from '@expo/vector-icons';
+import { apiRequest } from '../services/api';
 
-// Datos simulados de ejemplo (como si vinieran de una API)
-const MATERIAS_DATA = [
-  { id: '1', clave: 'IDGS-901', nombre: 'Desarrollo Móvil Integral', creditos: 6, profesor: 'Dr. Alan Turing', descripcion: 'Desarrollo de aplicaciones multiplataforma utilizando React Native y Expo.' },
-  { id: '2', clave: 'IDGS-902', nombre: 'Arquitecturas de Software', creditos: 5, profesor: 'Dra. Grace Hopper', descripcion: 'Patrones de diseño, microservicios y escalabilidad en la nube.' },
-  { id: '3', clave: 'IDGS-903', nombre: 'Gestión de Proyectos TI', creditos: 5, profesor: 'Mtro. Ken Schwaber', descripcion: 'Metodologías ágiles, Scrum, Kanban y liderazgo de equipos de desarrollo.' },
-  { id: '4', clave: 'IDGS-904', nombre: 'Seguridad Informática', creditos: 6, profesor: 'Ing. Kevin Mitnick', descripcion: 'Criptografía, pentesting y aseguramiento de aplicaciones web y móviles.' },
-  { id: '5', clave: 'IDGS-905', nombre: 'Integradora II', creditos: 8, profesor: 'Dr. Linus Torvalds', descripcion: 'Desarrollo de proyecto tecnológico aplicando estándares de calidad de software.' },
-];
-
-const CatalogScreen = ({ navigation }) => {
+// Pantalla 03: Catálogo (A1) + Modal 04: Solicitud de préstamo (A2)
+const CatalogScreen = ({ onUnauthorized }) => {
+  const [books, setBooks] = useState([]);
+  const [categories, setCategories] = useState(['Todas']);
   const [loading, setLoading] = useState(true);
-  const [materias, setMaterias] = useState([]);
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('Todas');
+  const [selectedBook, setSelectedBook] = useState(null);
+  const [returnDate, setReturnDate] = useState('2026-12-02');
+  const [submitting, setSubmitting] = useState(false);
 
-  // Simula la carga de datos desde un servidor (tarda 2 segundos)
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setMaterias(MATERIAS_DATA);
+  const loadCatalog = useCallback(async () => {
+    try {
+      const [booksData, catsData] = await Promise.all([
+        apiRequest('/api/books', {}, onUnauthorized),
+        apiRequest('/api/books/categories', {}, onUnauthorized),
+      ]);
+      setBooks(Array.isArray(booksData) ? booksData : []);
+      setCategories(['Todas', ...(Array.isArray(catsData) ? catsData : [])]);
+    } catch (error) {
+      Alert.alert('Error', error.message);
+    } finally {
       setLoading(false);
-    }, 2000);
+    }
+  }, [onUnauthorized]);
 
-    // Limpieza: cancela el timer si el usuario sale de la pantalla antes de que termine
-    return () => clearTimeout(timer);
-  }, []);
+  useEffect(() => {
+    loadCatalog();
+  }, [loadCatalog]);
 
-  // Muestra un spinner mientras se cargan las materias
+  const handleOpenModal = (book) => {
+    setSelectedBook(book);
+    setReturnDate('2026-12-02');
+  };
+
+  // Envía POST /api/loans/books y actualiza el catálogo desde el servidor
+  const handleConfirmLoan = async () => {
+    if (!returnDate.trim()) {
+      Alert.alert('Fecha requerida', 'Ingresa la fecha en formato YYYY-MM-DD (ej. 2026-12-02).');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await apiRequest(
+        '/api/loans/books',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            bookId: selectedBook.id,
+            fechaDevolucionEstimada: returnDate.trim(),
+          }),
+        },
+        onUnauthorized
+      );
+
+      Alert.alert('Préstamo confirmado', `Se registró tu préstamo de "${selectedBook.titulo}".`);
+      setSelectedBook(null);
+      loadCatalog();
+    } catch (error) {
+      Alert.alert('No se pudo solicitar', error.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Filtra en pantalla por categoría y texto (título, autor o ISBN)
+  const filteredBooks = books.filter((b) => {
+    const matchCategory = category === 'Todas' || b.categoria?.toLowerCase() === category.toLowerCase();
+    const text = search.trim().toLowerCase();
+    const matchSearch =
+      !text ||
+      b.titulo?.toLowerCase().includes(text) ||
+      b.autor?.toLowerCase().includes(text) ||
+      b.isbn?.toLowerCase().includes(text);
+    return matchCategory && matchSearch;
+  });
+
+  const renderBook = ({ item }) => {
+    const available = item.stockDisponible > 0;
+    return (
+      <View style={styles.card}>
+        <Text style={styles.isbn}>ISBN {item.isbn}</Text>
+        <Text style={styles.bookTitle}>{item.titulo}</Text>
+        <Text style={styles.author}>{item.autor}</Text>
+        <Text style={styles.catLabel}>{(item.categoria || '').toUpperCase()}</Text>
+
+        <View style={styles.cardFooter}>
+          <Text style={[styles.stock, available ? styles.stockOk : styles.stockOut]}>
+            {available ? `STOCK: ${item.stockDisponible}` : 'AGOTADO'}
+          </Text>
+          <TouchableOpacity
+            style={[styles.reqBtn, !available && styles.reqBtnOff]}
+            onPress={() => handleOpenModal(item)}
+            disabled={!available}
+          >
+            <Text style={[styles.reqBtnText, !available && styles.reqBtnTextOff]}>Solicitar Préstamo</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  };
+
   if (loading) {
     return (
-      <View style={styles.centerContainer}>
-        <ActivityIndicator size="large" color="#2563EB" />
-        <Text style={styles.loadingText}>Cargando carga académica...</Text>
+      <View style={styles.center}>
+        <ActivityIndicator size="large" color="#0F2557" />
       </View>
     );
   }
 
-  // Define cómo se dibuja cada tarjeta individual de la lista
-  const renderItem = ({ item }) => (
-    <TouchableOpacity 
-      style={styles.card}
-      // Navega a la pantalla 'Detail' enviando el objeto completo 'materia' como parámetro
-      onPress={() => navigation.navigate('Detail', { materia: item })}
-    >
-      <View style={styles.cardHeader}>
-        <Text style={styles.clave}>{item.clave}</Text>
-        <Text style={styles.creditos}>{item.creditos} Créditos</Text>
-      </View>
-      <Text style={styles.nombre}>{item.nombre}</Text>
-      <Text style={styles.profesor}>Docente: {item.profesor}</Text>
-    </TouchableOpacity>
-  );
-
   return (
     <View style={styles.container}>
-      {/* FlatList vs ScrollView: FlatList usa virtualización (solo renderiza lo visible en pantalla),
-          evitando que la app se congele o quede sin memoria con listas muy largas. */}
+      <StatusBar style="light" />
+
+      <View style={styles.headerControls}>
+        <View style={styles.searchBox}>
+          <Ionicons name="search-outline" size={18} color="#94A3B8" />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Buscar por título o autor"
+            placeholderTextColor="#94A3B8"
+            value={search}
+            onChangeText={setSearch}
+          />
+        </View>
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
+          {categories.map((cat) => (
+            <TouchableOpacity
+              key={cat}
+              style={[styles.chip, category === cat && styles.chipActive]}
+              onPress={() => setCategory(cat)}
+            >
+              <Text style={[styles.chipText, category === cat && styles.chipTextActive]}>{cat}</Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      </View>
+
       <FlatList
-        data={materias}
-        // keyExtractor es obligatorio: da un ID único (string) a cada fila para optimizar actualizaciones
-        keyExtractor={(item) => item.id}
-        renderItem={renderItem}
-        contentContainerStyle={styles.listContent}
+        data={filteredBooks}
+        keyExtractor={(item) => String(item.id)}
+        renderItem={renderBook}
+        contentContainerStyle={styles.list}
+        ListEmptyComponent={<Text style={styles.empty}>No se encontraron libros.</Text>}
       />
+
+      <Modal visible={selectedBook !== null} transparent animationType="none" onRequestClose={() => setSelectedBook(null)}>
+        <View style={styles.overlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Solicitar préstamo</Text>
+
+            {selectedBook && (
+              <View style={styles.summaryBox}>
+                <Text style={styles.isbn}>ISBN {selectedBook.isbn}</Text>
+                <Text style={styles.bookTitle}>{selectedBook.titulo}</Text>
+                <Text style={styles.author}>{selectedBook.autor}</Text>
+              </View>
+            )}
+
+            <Text style={styles.label}>Fecha de devolución estimada (AAAA-MM-DD)</Text>
+            <View style={styles.dateBox}>
+              <Ionicons name="calendar-outline" size={18} color="#475569" />
+              <TextInput
+                style={styles.searchInput}
+                value={returnDate}
+                onChangeText={setReturnDate}
+                placeholder="2026-12-02"
+              />
+            </View>
+
+            <TouchableOpacity style={styles.confirmBtn} onPress={handleConfirmLoan} disabled={submitting}>
+              <Text style={styles.reqBtnText}>{submitting ? 'Enviando...' : 'Confirmar préstamo'}</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity style={styles.cancelBtn} onPress={() => setSelectedBook(null)} disabled={submitting}>
+              <Text style={styles.cancelText}>Cancelar</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F1F5F9',
-  },
-  centerContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#F1F5F9',
-  },
-  loadingText: {
-    marginTop: 12,
-    fontSize: 16,
-    color: '#475569',
-  },
-  listContent: {
-    padding: 16,
-  },
-  card: {
-    backgroundColor: '#FFFFFF',
-    padding: 16,
-    borderRadius: 12,
-    marginBottom: 12,
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 3,
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 6,
-  },
-  clave: {
-    fontSize: 12,
-    fontWeight: 'bold',
-    color: '#2563EB',
-    backgroundColor: '#DBEAFE',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  creditos: {
-    fontSize: 12,
-    color: '#64748B',
-    fontWeight: '600',
-  },
-  nombre: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#1E293B',
-    marginBottom: 4,
-  },
-  profesor: {
-    fontSize: 14,
-    color: '#475569',
-  },
+  container: { flex: 1, backgroundColor: '#F8FAFC' },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F8FAFC' },
+  headerControls: { padding: 16, paddingBottom: 8 },
+  searchBox: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 8, paddingHorizontal: 12, height: 42, marginBottom: 10 },
+  searchInput: { flex: 1, marginLeft: 8, fontSize: 14, color: '#0F172A' },
+  chipsRow: { flexDirection: 'row', gap: 8 },
+  chip: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 6, paddingHorizontal: 12, paddingVertical: 6 },
+  chipActive: { backgroundColor: '#C8102E', borderColor: '#C8102E' },
+  chipText: { fontSize: 12, fontWeight: '600', color: '#475569' },
+  chipTextActive: { color: '#FFFFFF' },
+  list: { padding: 16, paddingTop: 6 },
+  empty: { textAlign: 'center', color: '#64748B', marginTop: 24 },
+  card: { backgroundColor: '#FFFFFF', borderRadius: 10, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: '#E2E8F0' },
+  isbn: { fontSize: 10, color: '#94A3B8', marginBottom: 3 },
+  bookTitle: { fontSize: 16, fontWeight: 'bold', color: '#0F172A' },
+  author: { fontSize: 12, color: '#64748B', marginBottom: 6 },
+  catLabel: { fontSize: 10, fontWeight: 'bold', color: '#1E40AF', marginBottom: 12 },
+  cardFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  stock: { fontSize: 11, fontWeight: 'bold' },
+  stockOk: { color: '#16A34A' },
+  stockOut: { color: '#991B1B' },
+  reqBtn: { backgroundColor: '#C8102E', paddingVertical: 10, paddingHorizontal: 22, borderRadius: 6, minWidth: 170, alignItems: 'center' },
+  reqBtnOff: { backgroundColor: '#DCE3EC' },
+  reqBtnText: { color: '#FFFFFF', fontSize: 12, fontWeight: 'bold' },
+  reqBtnTextOff: { color: '#94A3B8' },
+  overlay: { flex: 1, backgroundColor: 'rgba(15, 37, 87, 0.55)', justifyContent: 'center', padding: 20 },
+  modalCard: { backgroundColor: '#FFFFFF', borderRadius: 12, padding: 20 },
+  modalTitle: { fontSize: 18, fontWeight: 'bold', color: '#0F2557', marginBottom: 12 },
+  summaryBox: { backgroundColor: '#EEF2FF', borderRadius: 8, padding: 12, marginBottom: 14 },
+  label: { fontSize: 12, fontWeight: '600', color: '#1E293B', marginBottom: 6 },
+  dateBox: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 8, paddingHorizontal: 12, height: 42, marginBottom: 14 },
+  confirmBtn: { backgroundColor: '#C8102E', borderRadius: 8, paddingVertical: 13, alignItems: 'center', marginBottom: 10 },
+  cancelBtn: { borderWidth: 1, borderColor: '#1E3A8A', borderRadius: 8, paddingVertical: 12, alignItems: 'center' },
+  cancelText: { color: '#0F2557', fontSize: 13, fontWeight: '600' },
 });
 
 export default CatalogScreen;

@@ -1,130 +1,103 @@
 import React, { useState } from 'react';
-import { 
-  View, 
-  Text, 
-  TextInput, 
-  TouchableOpacity, 
-  StyleSheet, 
-  Alert, 
-  ActivityIndicator 
-} from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, Image, ScrollView, Alert, StyleSheet } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import * as SecureStore from 'expo-secure-store';
+import { apiRequest, SESSION_KEY } from '../services/api';
 
-const LoginScreen = ({ onLoginSuccess }) => {
-  const [matricula, setMatricula] = useState('');
+// Pantalla 01: Inicio de sesión conectado a POST /api/auth/login
+const LoginScreen = ({ navigation, onLoginSuccess }) => {
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  // Controla si la petición está en curso para mostrar spinner y bloquear el botón
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [loading, setLoading] = useState(false);
 
   const handleLogin = async () => {
-    // Validación básica: evita enviar campos vacíos o solo espacios
-    if (!matricula.trim() || !password.trim()) {
-      Alert.alert('Campos requeridos', 'Por favor ingresa tu matrícula y contraseña.');
+    if (!email.trim() || !password.trim()) {
+      Alert.alert('Campos incompletos', 'Ingresa tu correo institucional y contraseña.');
       return;
     }
 
-    setIsSubmitting(true);
+    setLoading(true);
+    try {
+      const data = await apiRequest('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
+      });
 
-    // Simula una petición a servidor (1.5 segundos)
-    setTimeout(async () => {
-      try {
-        // SecureStore solo acepta texto (string), por eso convertimos el objeto con JSON.stringify()
-        const sessionData = JSON.stringify({
-          token: 'jwt_token_simulado_9no_cuatrimestre',
-          matricula: matricula,
-          nombre: 'Estudiante de Ingeniería',
-        });
-
-        // Guarda los datos encriptados en el hardware seguro (Keychain en iOS / KeyStore en Android)
-        await SecureStore.setItemAsync('user_session_token', sessionData);
-        // Notifica a AppNavigator para que cambie la interfaz a la pantalla principal
-        onLoginSuccess(sessionData);
-      } catch (error) {
-        Alert.alert('Error', 'No se pudo guardar la sesión.');
-      } finally {
-        setIsSubmitting(false);
-      }
-    }, 1500);
+      const sessionData = JSON.stringify({ token: data.token, user: data.user });
+      await SecureStore.setItemAsync(SESSION_KEY, sessionData);
+      onLoginSuccess(sessionData);
+    } catch (error) {
+      Alert.alert('No se pudo iniciar sesión', error.message);
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Portal Académico</Text>
-      <Text style={styles.subtitle}>Ingeniería en Desarrollo y Gestión de Software</Text>
+    <ScrollView style={styles.container} contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+      <StatusBar style="light" />
 
-      <TextInput
-        style={styles.input}
-        placeholder="Matrícula (ej. 2023001)"
-        value={matricula}
-        onChangeText={setMatricula}
-        autoCapitalize="none"
-      />
+      <View style={styles.hero}>
+        <Image source={require('../../assets/logo-utr.png')} style={styles.logo} resizeMode="contain" />
+        <Text style={styles.brand}>BIBLIOTECA UTR</Text>
+        <Text style={styles.subtitle}>Universidad Tecnológica El Retoño</Text>
+      </View>
 
-      <TextInput
-        style={styles.input}
-        placeholder="Contraseña"
-        value={password}
-        onChangeText={setPassword}
-        secureTextEntry
-      />
+      <View style={styles.form}>
+        <Text style={styles.title}>Iniciar sesión</Text>
 
-      {/* disabled={isSubmitting} evita múltiples clics y condiciones de carrera mientras carga */}
-      <TouchableOpacity 
-        style={styles.button} 
-        onPress={handleLogin}
-        disabled={isSubmitting}
-      >
-        {isSubmitting ? (
-          <ActivityIndicator color="#fff" />
-        ) : (
-          <Text style={styles.buttonText}>Iniciar Sesión</Text>
-        )}
-      </TouchableOpacity>
-    </View>
+        <Text style={styles.label}>Correo electrónico</Text>
+        <TextInput
+          style={styles.input}
+          placeholder="tucorreo@utr.edu.mx"
+          placeholderTextColor="#94A3B8"
+          value={email}
+          onChangeText={setEmail}
+          keyboardType="email-address"
+          autoCapitalize="none"
+        />
+
+        <Text style={styles.label}>Contraseña</Text>
+        <TextInput
+          style={styles.input}
+          placeholder="••••••••"
+          placeholderTextColor="#94A3B8"
+          value={password}
+          onChangeText={setPassword}
+          secureTextEntry
+        />
+
+        <TouchableOpacity style={styles.button} onPress={handleLogin} disabled={loading}>
+          <Text style={styles.buttonText}>{loading ? 'Ingresando...' : 'Iniciar sesión'}</Text>
+        </TouchableOpacity>
+
+        <View style={styles.footer}>
+          <Text style={styles.footerText}>¿No tienes cuenta? </Text>
+          <TouchableOpacity onPress={() => navigation.navigate('Register')}>
+            <Text style={styles.link}>Regístrate</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </ScrollView>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    justifyContent: 'center',
-    padding: 24,
-    backgroundColor: '#F8FAFC',
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    color: '#0F172A',
-    textAlign: 'center',
-    marginBottom: 8,
-  },
-  subtitle: {
-    fontSize: 14,
-    color: '#64748B',
-    textAlign: 'center',
-    marginBottom: 32,
-  },
-  input: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 8,
-    padding: 14,
-    marginBottom: 16,
-    fontSize: 16,
-  },
-  button: {
-    backgroundColor: '#2563EB',
-    padding: 16,
-    borderRadius: 8,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  buttonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
+  container: { flex: 1, backgroundColor: '#FFFFFF' },
+  scroll: { flexGrow: 1 },
+  hero: { backgroundColor: '#0F2557', minHeight: 330, justifyContent: 'center', alignItems: 'center', paddingTop: 50, paddingBottom: 32 },
+  logo: { width: 86, height: 86, marginBottom: 14 },
+  brand: { color: '#FFFFFF', fontSize: 22, fontWeight: 'bold', marginBottom: 4 },
+  subtitle: { color: '#CBD5E1', fontSize: 12 },
+  form: { padding: 24 },
+  title: { fontSize: 22, fontWeight: 'bold', color: '#0F2557', marginBottom: 18 },
+  label: { fontSize: 12, fontWeight: '600', color: '#1E293B', marginBottom: 6 },
+  input: { borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 8, padding: 12, fontSize: 14, color: '#0F172A', marginBottom: 14 },
+  button: { backgroundColor: '#C8102E', borderRadius: 8, padding: 14, alignItems: 'center', marginTop: 4 },
+  buttonText: { color: '#FFFFFF', fontSize: 14, fontWeight: 'bold' },
+  footer: { flexDirection: 'row', justifyContent: 'center', marginTop: 18 },
+  footerText: { fontSize: 12, color: '#64748B' },
+  link: { fontSize: 12, fontWeight: 'bold', color: '#C8102E' },
 });
 
 export default LoginScreen;

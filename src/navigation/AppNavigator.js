@@ -1,88 +1,103 @@
 import React, { useState, useEffect } from 'react';
-import { View, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, ActivityIndicator, TouchableOpacity, Alert, StyleSheet } from 'react-native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import * as SecureStore from 'expo-secure-store';
 import { Ionicons } from '@expo/vector-icons';
 
 import LoginScreen from '../screens/LoginScreen';
+import RegisterScreen from '../screens/RegisterScreen';
 import CatalogScreen from '../screens/CatalogScreen';
-import DetailScreen from '../screens/DetailScreen';
-import ProfileScreen from '../screens/ProfileScreen';
+import LoansScreen from '../screens/LoansScreen';
+import { apiRequest, SESSION_KEY } from '../services/api';
 
-// IMPORTANTE: Se instancian FUERA de los componentes.
-// Si se crean adentro, React los reconstruye en cada render, borrando el historial y causando fugas de memoria.
-const Stack = createStackNavigator();
+const AuthStack = createStackNavigator();
+const RootStack = createStackNavigator();
 const Tab = createBottomTabNavigator();
 
-// 1. Stack interno para el catálogo (navegación en pila: Lista -> Detalle)
-const CatalogStack = () => {
-  return (
-    <Stack.Navigator
-      screenOptions={{
-        headerStyle: { backgroundColor: '#1E293B' },
-        headerTintColor: '#fff',
-        headerTitleStyle: { fontWeight: 'bold' },
-      }}
-    >
-      <Stack.Screen 
-        name="CatalogList" 
-        component={CatalogScreen} 
-        options={{ title: 'Catálogo de Materias' }} 
-      />
-      <Stack.Screen 
-        name="Detail" 
-        component={DetailScreen} 
-        options={{ title: 'Detalle de Asignatura' }} 
-      />
-    </Stack.Navigator>
-  );
-};
+// 1. Navegador del Módulo Auth (Login y Registro)
+const AuthNavigator = ({ onLoginSuccess }) => (
+  <AuthStack.Navigator
+    screenOptions={{
+      animation: 'none',
+      headerStyle: { backgroundColor: '#0F2557', elevation: 0, shadowOpacity: 0 },
+      headerTintColor: '#FFFFFF',
+      headerTitleStyle: { fontWeight: 'bold', fontSize: 16 },
+      headerTitleAlign: 'left',
+    }}
+  >
+    <AuthStack.Screen name="Login" options={{ headerShown: false }}>
+      {(props) => <LoginScreen {...props} onLoginSuccess={onLoginSuccess} />}
+    </AuthStack.Screen>
+    <AuthStack.Screen name="Register" component={RegisterScreen} options={{ title: 'Crear cuenta' }} />
+  </AuthStack.Navigator>
+);
 
-// 2. Tabs principales (barra de pestañas inferior: Inicio y Perfil)
+// 2. Vistas de Usuario del Proyecto A (Catálogo A1/A2 y Mis Préstamos A3)
 const MainTabs = ({ onLogout }) => {
+  const handleLogout = () => {
+    Alert.alert('Cerrar sesión', '¿Deseas cerrar tu sesión en Biblioteca UTR?', [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Salir',
+        style: 'destructive',
+        onPress: async () => {
+          await SecureStore.deleteItemAsync(SESSION_KEY);
+          onLogout();
+        },
+      },
+    ]);
+  };
+
   return (
     <Tab.Navigator
       screenOptions={({ route }) => ({
-        headerShown: false, // Ocultamos el header del Tab porque CatalogStack ya tiene su propio header
-        tabBarActiveTintColor: '#2563EB',
-        tabBarInactiveTintColor: 'gray',
-        // Cambia el ícono dinámicamente según la pestaña y si está seleccionada (focused)
+        headerStyle: { backgroundColor: '#0F2557', elevation: 0, shadowOpacity: 0 },
+        headerTintColor: '#FFFFFF',
+        headerTitleStyle: { fontWeight: 'bold', fontSize: 16 },
+        headerTitleAlign: 'left',
+        headerRight: () => (
+          <TouchableOpacity onPress={handleLogout} style={styles.logoutIconButton}>
+            <Ionicons name="log-out-outline" size={22} color="#FFFFFF" />
+          </TouchableOpacity>
+        ),
+        tabBarActiveTintColor: '#C8102E',
+        tabBarInactiveTintColor: '#94A3B8',
+        tabBarStyle: { backgroundColor: '#FFFFFF', borderTopColor: '#E2E8F0', height: 60, paddingBottom: 8, paddingTop: 6 },
+        tabBarLabelStyle: { fontSize: 11, fontWeight: '600' },
         tabBarIcon: ({ focused, color, size }) => {
-          let iconName;
-          if (route.name === 'Inicio') {
-            iconName = focused ? 'book' : 'book-outline';
-          } else if (route.name === 'Perfil') {
-            iconName = focused ? 'person' : 'person-outline';
-          }
-          return <Ionicons name={iconName} size={size} color={color} />;
+          const iconName = route.name === 'Catálogo' ? (focused ? 'book' : 'book-outline') : (focused ? 'time' : 'time-outline');
+          return <Ionicons name={iconName} size={size ?? 20} color={color} />;
         },
       })}
     >
-      {/* Anidamiento: la pestaña 'Inicio' carga un Stack completo (CatalogStack) */}
-      <Tab.Screen name="Inicio" component={CatalogStack} />
-      <Tab.Screen name="Perfil">
-        {/* Render Prop: permite pasar props personalizadas (onLogout) además de las de navegación (...props) */}
-        {(props) => <ProfileScreen {...props} onLogout={onLogout} />}
+      <Tab.Screen name="Catálogo" options={{ title: 'Catálogo', tabBarLabel: 'Catálogo' }}>
+        {(props) => <CatalogScreen {...props} onUnauthorized={onLogout} />}
+      </Tab.Screen>
+
+      <Tab.Screen name="Préstamos" options={{ title: 'Mis préstamos', tabBarLabel: 'Préstamos' }}>
+        {(props) => <LoansScreen {...props} onUnauthorized={onLogout} />}
       </Tab.Screen>
     </Tab.Navigator>
   );
 };
 
-// 3. Root Navigator (Orquestador principal: decide si mostrar Login o la app principal)
+// 3. Orquestador Raíz: valida sesión existente contra GET /api/auth/me
 const AppNavigator = () => {
-  // isLoading inicia en true para esperar la lectura de SecureStore antes de mostrar Login
   const [isLoading, setIsLoading] = useState(true);
   const [userToken, setUserToken] = useState(null);
 
-  // Al arrancar la app, revisa en el almacenamiento seguro si ya hay una sesión guardada
   useEffect(() => {
     const checkSession = async () => {
       try {
-        const token = await SecureStore.getItemAsync('user_session_token');
-        setUserToken(token);
+        const stored = await SecureStore.getItemAsync(SESSION_KEY);
+        if (stored) {
+          await apiRequest('/api/auth/me');
+          setUserToken(stored);
+        }
       } catch (e) {
-        console.error('Error leyendo SecureStore:', e);
+        await SecureStore.deleteItemAsync(SESSION_KEY);
+        setUserToken(null);
       } finally {
         setIsLoading(false);
       }
@@ -91,40 +106,32 @@ const AppNavigator = () => {
     checkSession();
   }, []);
 
-  // Mientras lee SecureStore, muestra un spinner de carga para evitar parpadeos hacia Login
   if (isLoading) {
     return (
       <View style={styles.splashContainer}>
-        <ActivityIndicator size="large" color="#2563EB" />
+        <ActivityIndicator size="large" color="#0F2557" />
       </View>
     );
   }
 
   return (
-    <Stack.Navigator screenOptions={{ headerShown: false }}>
-      {/* Navegación condicional: si no hay token va a Login; si hay token va a MainTabs */}
+    <RootStack.Navigator screenOptions={{ headerShown: false, animation: 'none' }}>
       {userToken == null ? (
-        <Stack.Screen name="Login">
-          {/* Render Prop para pasarle onLoginSuccess y actualizar userToken al iniciar sesión */}
-          {(props) => <LoginScreen {...props} onLoginSuccess={setUserToken} />}
-        </Stack.Screen>
+        <RootStack.Screen name="Auth">
+          {(props) => <AuthNavigator {...props} onLoginSuccess={setUserToken} />}
+        </RootStack.Screen>
       ) : (
-        <Stack.Screen name="Main">
-          {/* Al cerrar sesión, ponemos userToken en null y React Navigation cambia solo a Login */}
+        <RootStack.Screen name="Main">
           {(props) => <MainTabs {...props} onLogout={() => setUserToken(null)} />}
-        </Stack.Screen>
+        </RootStack.Screen>
       )}
-    </Stack.Navigator>
+    </RootStack.Navigator>
   );
 };
 
 const styles = StyleSheet.create({
-  splashContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#F8FAFC',
-  },
+  splashContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F8FAFC' },
+  logoutIconButton: { marginRight: 16, padding: 4 },
 });
 
 export default AppNavigator;
